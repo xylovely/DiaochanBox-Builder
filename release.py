@@ -214,6 +214,7 @@ def build(context):
         raise BuildError("Production macOS requires Developer ID and Apple notarization credentials")
     npm = "npm.cmd" if platform.system() == "Windows" else "npm"
     checked_run("Install Node dependencies", [npm, "ci", "--no-audit", "--no-fund"], TOOLBOX, env=env)
+    checked_run("Install Electron runtime", ["node", "node_modules/electron/install.js"], TOOLBOX, env=env)
     checked_run("Install Python dependencies", [sys.executable, "-m", "pip", "install", "-r",
                 "python/requirements-dev.txt"], TOOLBOX, env=env)
     checked_run("Set package version", [npm, "version", context["version"], "--no-git-tag-version",
