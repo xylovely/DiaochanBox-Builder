@@ -1,0 +1,104 @@
+name: Build DiaochanBox for Windows and macOS
+
+on:
+  workflow_dispatch:
+    inputs:
+      request:
+        description: Encrypted request from the source repository
+        required: true
+        type: string
+      production:
+        description: Publish after both builds pass
+        required: true
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: diaochanbox-release
+  queue: max
+
+jobs:
+  prepare:
+    if: github.ref == 'refs/heads/main' && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner
+    runs-on: ubuntu-slim
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - run: node open-request.mjs
+        env:
+          BUILD_REQUEST: ${{ inputs.request }}
+          BUILD_REQUEST_KEY: ${{ secrets.BUILD_REQUEST_KEY }}
+          PRODUCTION: ${{ inputs.production }}
+      - run: python3 release.py prepare
+        env:
+          SOURCE_READ_TOKEN: ${{ secrets.SOURCE_READ_TOKEN }}
+          RELEASE_WRITE_TOKEN: ${{ secrets.RELEASE_WRITE_TOKEN }}
+
+  build:
+    needs: prepare
+    name: ${{ matrix.platform }}
+    runs-on: ${{ matrix.runner }}
+    environment: ${{ inputs.production && 'production' || 'draft' }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: windows
+            runner: windows-2025
+          - platform: macos
+            runner: macos-15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '24'
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: '3.12'
+      - run: node open-request.mjs
+        env:
+          BUILD_REQUEST: ${{ inputs.request }}
+          BUILD_REQUEST_KEY: ${{ secrets.BUILD_REQUEST_KEY }}
+          PRODUCTION: ${{ inputs.production }}
+      - name: Fetch the private source
+        run: python release.py checkout
+        env:
+          SOURCE_READ_TOKEN: ${{ secrets.SOURCE_READ_TOKEN }}
+      - name: Package and verify the application
+        run: python release.py build
+        env:
+          TOOLBOX_GITHUB_UPDATE_TOKEN: ${{ secrets.UPDATE_READ_TOKEN }}
+          CSC_LINK: ${{ matrix.platform == 'macos' && secrets.CSC_LINK || '' }}
+          CSC_KEY_PASSWORD: ${{ matrix.platform == 'macos' && secrets.CSC_KEY_PASSWORD || '' }}
+          APPLE_ID: ${{ matrix.platform == 'macos' && secrets.APPLE_ID || '' }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ matrix.platform == 'macos' && secrets.APPLE_APP_SPECIFIC_PASSWORD || '' }}
+          APPLE_TEAM_ID: ${{ matrix.platform == 'macos' && secrets.APPLE_TEAM_ID || '' }}
+      - name: Upload verified files to the private draft
+        run: python release.py upload
+        env:
+          RELEASE_WRITE_TOKEN: ${{ secrets.RELEASE_WRITE_TOKEN }}
+
+  finalize:
+    needs: build
+    runs-on: ubuntu-slim
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - run: node open-request.mjs
+        env:
+          BUILD_REQUEST: ${{ inputs.request }}
+          BUILD_REQUEST_KEY: ${{ secrets.BUILD_REQUEST_KEY }}
+          PRODUCTION: ${{ inputs.production }}
+      - run: python3 release.py finalize
+        env:
+          SOURCE_READ_TOKEN: ${{ secrets.SOURCE_READ_TOKEN }}
+          RELEASE_WRITE_TOKEN: ${{ secrets.RELEASE_WRITE_TOKEN }}
