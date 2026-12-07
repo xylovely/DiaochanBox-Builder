@@ -75,6 +75,7 @@ jobs:
         run: python release.py build
         env:
           TOOLBOX_GITHUB_UPDATE_TOKEN: ${{ secrets.UPDATE_READ_TOKEN }}
+          BUILD_DIAGNOSTICS_KEY: ${{ secrets.BUILD_DIAGNOSTICS_KEY }}
           CSC_LINK: ${{ matrix.platform == 'macos' && secrets.CSC_LINK || '' }}
           CSC_KEY_PASSWORD: ${{ matrix.platform == 'macos' && secrets.CSC_KEY_PASSWORD || '' }}
           APPLE_ID: ${{ matrix.platform == 'macos' && secrets.APPLE_ID || '' }}

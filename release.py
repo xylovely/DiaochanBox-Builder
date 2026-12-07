@@ -55,8 +55,25 @@ def checked_run(label, args, cwd, *, env=None):
     with (TEMP / "private-build.log").open("ab") as output:
         result = subprocess.run(args, cwd=cwd, env=env, stdout=output, stderr=subprocess.STDOUT)
     if result.returncode:
+        if label == "Package installer and generate updater manifests":
+            report_encrypted_packaging_error()
         raise BuildError(f"{label} failed with exit code {result.returncode}")
     print(f"{label} completed", flush=True)
+
+
+def report_encrypted_packaging_error():
+    key = os.environ.get("BUILD_DIAGNOSTICS_KEY", "")
+    if not re.fullmatch(r"[a-fA-F0-9]{64}", key):
+        return
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
+    log = TEMP / "private-build.log"
+    with log.open("rb") as stream:
+        stream.seek(max(0, log.stat().st_size - 8192))
+        tail = stream.read()
+    nonce = os.urandom(12)
+    sealed = AESGCM(bytes.fromhex(key)).encrypt(nonce, tail, b"diaochanbox-packaging")
+    print("Encrypted packaging diagnostic: " + base64.b64encode(nonce + sealed).decode(), flush=True)
 
 
 def verify_source(context, token):
@@ -187,6 +204,7 @@ def local_assets(context):
 def build(context):
     mac = platform.system() == "Darwin"
     env = dict(os.environ)
+    env.pop("BUILD_DIAGNOSTICS_KEY", None)
     update_token = env.pop("TOOLBOX_GITHUB_UPDATE_TOKEN", "")
     signing_env = {key: env.pop(key, "") for key in ("CSC_LINK", "CSC_KEY_PASSWORD", "APPLE_ID",
                    "APPLE_APP_SPECIFIC_PASSWORD", "APPLE_TEAM_ID")}
