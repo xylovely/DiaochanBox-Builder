@@ -55,7 +55,7 @@ def checked_run(label, args, cwd, *, env=None):
     with (TEMP / "private-build.log").open("ab") as output:
         result = subprocess.run(args, cwd=cwd, env=env, stdout=output, stderr=subprocess.STDOUT)
     if result.returncode:
-        if label in ("Package installer and generate updater manifests", "Verify macOS in-app update and restart"):
+        if label == "Package installer and generate updater manifests" or label.startswith("Verify GitHub in-app update"):
             report_encrypted_build_error()
         raise BuildError(f"{label} failed with exit code {result.returncode}")
     print(f"{label} completed", flush=True)
@@ -244,19 +244,23 @@ def build(context):
         raise BuildError("One or more required release files are missing or empty")
     checked_run("Verify Electron update manifest", ["node", str(Path(__file__).with_name("verify-update.mjs")),
                 str(assets[-1]), str(assets[1 if mac else 0]), context["version"]], TOOLBOX)
+    packaged_app = assets[0].parent / "win-unpacked"
     if mac:
         checked_run("Verify disk image", ["hdiutil", "verify", str(assets[0])], TOOLBOX)
         checked_run("Verify ZIP archive", ["unzip", "-tq", str(assets[1])], TOOLBOX)
         apps = list(assets[0].parent.glob("mac-*/*.app"))
         if len(apps) != 1:
             raise BuildError("Expected a single macOS application bundle")
-        checked_run("Verify macOS code signature", ["codesign", "--verify", "--deep", "--strict", str(apps[0])], TOOLBOX)
-        if context["channel"] == "github":
-            checked_run("Verify macOS in-app update and restart",
-                        ["node", "scripts/verify-mac-update.mjs", str(apps[0]), str(assets[1]), context["version"]],
-                        TOOLBOX, env=env)
+        packaged_app = apps[0]
+        checked_run("Verify macOS code signature", ["codesign", "--verify", "--deep", "--strict", str(packaged_app)], TOOLBOX)
         if notarized:
-            checked_run("Verify notarization ticket", ["xcrun", "stapler", "validate", str(apps[0])], TOOLBOX)
+            checked_run("Verify notarization ticket", ["xcrun", "stapler", "validate", str(packaged_app)], TOOLBOX)
+    if context["channel"] == "github":
+        verify_env = {key: value for key, value in env.items() if key != "TOOLBOX_GITHUB_UPDATE_TOKEN"}
+        system = "macOS" if mac else "Windows"
+        checked_run(f"Verify GitHub in-app update on {system} (differential, full fallback, install, restart)",
+                    ["node", "scripts/verify-github-update.mjs", str(packaged_app), str(assets[1 if mac else 0]),
+                     str(assets[-1]), context["version"]], TOOLBOX, env=verify_env)
 
 
 def current_draft(context, token):
