@@ -55,13 +55,13 @@ def checked_run(label, args, cwd, *, env=None):
     with (TEMP / "private-build.log").open("ab") as output:
         result = subprocess.run(args, cwd=cwd, env=env, stdout=output, stderr=subprocess.STDOUT)
     if result.returncode:
-        if label == "Package installer and generate updater manifests":
-            report_encrypted_packaging_error()
+        if label in ("Package installer and generate updater manifests", "Verify macOS in-app update and restart"):
+            report_encrypted_build_error()
         raise BuildError(f"{label} failed with exit code {result.returncode}")
     print(f"{label} completed", flush=True)
 
 
-def report_encrypted_packaging_error():
+def report_encrypted_build_error():
     key = os.environ.get("BUILD_DIAGNOSTICS_KEY", "")
     if not re.fullmatch(r"[a-fA-F0-9]{64}", key):
         return
@@ -73,7 +73,7 @@ def report_encrypted_packaging_error():
         tail = stream.read()
     nonce = os.urandom(12)
     sealed = AESGCM(bytes.fromhex(key)).encrypt(nonce, tail, b"diaochanbox-packaging")
-    print("Encrypted packaging diagnostic: " + base64.b64encode(nonce + sealed).decode(), flush=True)
+    print("Encrypted build diagnostic: " + base64.b64encode(nonce + sealed).decode(), flush=True)
 
 
 def verify_source(context, token):
@@ -208,10 +208,11 @@ def build(context):
     update_token = env.pop("TOOLBOX_GITHUB_UPDATE_TOKEN", "")
     signing_env = {key: env.pop(key, "") for key in ("CSC_LINK", "CSC_KEY_PASSWORD", "APPLE_ID",
                    "APPLE_APP_SPECIFIC_PASSWORD", "APPLE_TEAM_ID")}
+    notarized = mac and context["mode"] == "publish" and context["channel"] != "github"
     if context["channel"] == "github" and not update_token.startswith("github_pat_"):
         raise BuildError("GitHub-channel packages require the scoped UPDATE_READ_TOKEN")
-    if mac and context["mode"] == "publish" and not all(signing_env.values()):
-        raise BuildError("Production macOS requires Developer ID and Apple notarization credentials")
+    if notarized and not all(signing_env.values()):
+        raise BuildError("Production macOS for the legacy intranet updater requires Developer ID and Apple notarization credentials")
     npm = "npm.cmd" if platform.system() == "Windows" else "npm"
     checked_run("Install Node dependencies", [npm, "ci", "--no-audit", "--no-fund"], TOOLBOX, env=env)
     checked_run("Install Electron runtime", ["node", "node_modules/electron/install.js"], TOOLBOX, env=env)
@@ -230,7 +231,7 @@ def build(context):
     if context["channel"] == "github":
         env["TOOLBOX_GITHUB_UPDATE_TOKEN"] = update_token
     if mac:
-        if context["mode"] == "publish":
+        if notarized:
             env.update(signing_env)
             env["TOOLBOX_MAC_DISTRIBUTION_MODE"] = "notarized"
         else:
@@ -250,7 +251,11 @@ def build(context):
         if len(apps) != 1:
             raise BuildError("Expected a single macOS application bundle")
         checked_run("Verify macOS code signature", ["codesign", "--verify", "--deep", "--strict", str(apps[0])], TOOLBOX)
-        if context["mode"] == "publish":
+        if context["channel"] == "github":
+            checked_run("Verify macOS in-app update and restart",
+                        ["node", "scripts/verify-mac-update.mjs", str(apps[0]), str(assets[1]), context["version"]],
+                        TOOLBOX, env=env)
+        if notarized:
             checked_run("Verify notarization ticket", ["xcrun", "stapler", "validate", str(apps[0])], TOOLBOX)
 
 
