@@ -209,8 +209,8 @@ def build(context):
     signing_env = {key: env.pop(key, "") for key in ("CSC_LINK", "CSC_KEY_PASSWORD", "APPLE_ID",
                    "APPLE_APP_SPECIFIC_PASSWORD", "APPLE_TEAM_ID")}
     notarized = mac and context["mode"] == "publish" and context["channel"] != "github"
-    if context["channel"] == "github" and not update_token.startswith("github_pat_"):
-        raise BuildError("GitHub-channel packages require the scoped UPDATE_READ_TOKEN")
+    if not update_token.startswith("github_pat_"):
+        raise BuildError("GitHub download links require the scoped UPDATE_READ_TOKEN")
     if notarized and not all(signing_env.values()):
         raise BuildError("Production macOS for the legacy intranet updater requires Developer ID and Apple notarization credentials")
     npm = "npm.cmd" if platform.system() == "Windows" else "npm"
@@ -228,8 +228,7 @@ def build(context):
                 [npm, "run", "build:worker"], TOOLBOX, env={**env, "TOOLBOX_PYTHON": sys.executable})
     checked_run("Build Electron application", [npm, "run", "build"], TOOLBOX, env=env)
     env["TOOLBOX_UPDATE_CHANNEL"] = context["channel"]
-    if context["channel"] == "github":
-        env["TOOLBOX_GITHUB_UPDATE_TOKEN"] = update_token
+    env["TOOLBOX_GITHUB_UPDATE_TOKEN"] = update_token
     if mac:
         if notarized:
             env.update(signing_env)
